@@ -5,7 +5,8 @@ Wireshark: muchos puertos distintos en poco tiempo (escaneo), una IP que cambia 
 (ARP spoofing), subdominios larguísimos y aleatorios (túnel DNS), conexiones a
 intervalos demasiado regulares (beaconing), contraseñas que viajan en claro, ráfagas de
 conexiones a SSH o RDP (fuerza bruta), sesiones en puertos típicos de malware, muchos
-dominios que no existen (DGA), dos servidores DHCP (uno falso) y pings que llevan datos.
+dominios que no existen (DGA), dos servidores DHCP (uno falso), pings que llevan datos y un
+equipo que contesta por otros a los nombres de Windows (LLMNR y NetBIOS, lo que hace Responder).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from enum import IntEnum
 from itertools import pairwise
 
 from .creds import CredentialSniffer, mask
-from .decode import ACK, RST, SYN, Packet
+from .decode import ACK, RST, SYN, MalformedPacket, Packet, parse_dns
 
 
 class Severity(IntEnum):
@@ -74,6 +75,8 @@ def wireshark_filter(rule: str, src: str | None, dst: str | None, port: int | No
         return "udp.srcport==67"
     if not src:
         return None
+    if rule == "name_poisoning":
+        return f"{_ip('src', src)} && (llmnr || nbns)"
     if rule == "dga":
         return f"{_ip('dst', src)} && dns.flags.rcode==3"
     if rule == "icmp_tunnel" and dst:
@@ -117,6 +120,7 @@ class Config:
     dga_min_domains: int = 10  # dominios distintos que no existen, pedidos por un equipo
     icmp_min_payload: int = 128  # bytes de datos en un ping (Windows manda 32 y Linux 56)
     icmp_min_packets: int = 10
+    poison_min_names: int = 3  # nombres distintos por los que contesta un mismo equipo
 
 
 def _max_distinct_in_window(events: list[tuple[float, object]], window: float) -> tuple[int, float, float]:
@@ -788,6 +792,65 @@ def detect_icmp_tunnel(packets: list[Packet], cfg: Config) -> list[Finding]:
     return findings
 
 
+def _netbios_name(payload: bytes) -> tuple[bool, str] | None:
+    """(¿es respuesta?, nombre) de un mensaje NetBIOS de búsqueda de nombres (RFC 1002), o None."""
+    if len(payload) < 50 or payload[12] != 32:
+        return None
+    encoded = payload[13:45]
+    if any(not 0x41 <= c <= 0x50 for c in encoded) or payload[46:48] != b"\x00\x20":
+        return None  # 0x20 = búsqueda de nombre; el 0x21 (nbtstat) no interesa
+    # cada carácter va partido en dos letras de la A a la P; el último de los 16 es el tipo de servicio
+    raw = bytes((encoded[i] - 0x41) << 4 | (encoded[i + 1] - 0x41) for i in range(0, 32, 2))
+    return bool(payload[2] & 0x80), raw[:15].decode("latin-1").rstrip(" \0").lower()
+
+
+def detect_name_poisoning(packets: list[Packet], cfg: Config) -> list[Finding]:
+    """Un equipo que contesta «ese soy yo» a los nombres de todos los demás.
+
+    Cuando Windows no encuentra un nombre en el DNS (un servidor mal escrito, wpad) lo pregunta a
+    toda la red por LLMNR o NetBIOS. Responder contesta a todo, y el equipo que preguntaba le
+    manda el hash de la contraseña de su usuario. Un equipo normal solo contesta por su nombre.
+    """
+    asked_to_all: set[str] = set()  # un servidor WINS contesta por muchos, pero a él se le pregunta directamente
+    answers: dict[str, dict[str, float]] = defaultdict(dict)  # equipo -> nombre -> cuándo
+    for p in packets:
+        if p.proto != "UDP" or not p.src or not p.dst:
+            continue
+        if p.sport == 5355:
+            try:
+                dns = parse_dns(p.payload)
+            except MalformedPacket:
+                continue
+            if dns.response and dns.rcode == 0 and not dns.qname.endswith(".arpa"):
+                answers[p.src].setdefault(dns.qname.split(".")[0], p.ts)
+        elif 137 in (p.sport, p.dport) and (message := _netbios_name(p.payload)):
+            response, name = message
+            if not response and p.dst.endswith(".255"):
+                asked_to_all.add(name)
+            elif response and name in asked_to_all:
+                answers[p.src].setdefault(name, p.ts)
+    findings = []
+    for src, names in answers.items():
+        if len(names) < cfg.poison_min_names and "wpad" not in names:
+            continue
+        sample = ", ".join(sorted(names)[:5])
+        findings.append(
+            Finding(
+                Severity.HIGH,
+                "name_poisoning",
+                f"{src} contesta en nombre de otros equipos (LLMNR o NetBIOS)",
+                min(names.values()),
+                max(names.values()),
+                f"dice ser {sample}. Así trabaja Responder: quien preguntaba le manda el hash de su contraseña. "
+                "Se evita desactivando LLMNR y NetBIOS por directiva de grupo",
+                src,
+                None,
+                "T1557.001 LLMNR/NBT-NS Poisoning and SMB Relay",
+            )
+        )
+    return findings
+
+
 DETECTORS = [
     detect_scans,
     detect_arp_spoofing,
@@ -799,6 +862,7 @@ DETECTORS = [
     detect_dga,
     detect_rogue_dhcp,
     detect_icmp_tunnel,
+    detect_name_poisoning,
 ]
 
 

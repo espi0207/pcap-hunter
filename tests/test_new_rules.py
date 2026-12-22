@@ -103,8 +103,15 @@ def dhcp_offer(server_ip, router, dns, msg_type=2):
 
 def test_two_dhcp_servers_is_a_rogue_dhcp():
     packets = [
-        udp(1, "192.168.1.1", "255.255.255.255", 67, 68, dhcp_offer("192.168.1.1", "192.168.1.1", "192.168.1.1"),
-            "aa:aa:aa:aa:aa:01"),  # fmt: skip
+        udp(
+            1,
+            "192.168.1.1",
+            "255.255.255.255",
+            67,
+            68,
+            dhcp_offer("192.168.1.1", "192.168.1.1", "192.168.1.1"),
+            "aa:aa:aa:aa:aa:01",
+        ),  # fmt: skip
         udp(1.01, ATTACKER, "255.255.255.255", 67, 68, dhcp_offer(ATTACKER, ATTACKER, ATTACKER), "bb:bb:bb:bb:bb:66"),
     ]
     [f] = findings(packets, "rogue_dhcp")
