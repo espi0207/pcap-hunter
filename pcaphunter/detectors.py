@@ -107,6 +107,8 @@ class Config:
     scan_ports: int = 15  # puertos distintos de un equipo a otro...
     scan_window: float = 60.0  # ...en esta ventana (segundos)
     sweep_hosts: int = 15  # equipos distintos probados en el mismo puerto
+    slow_scan_targets: int = 30  # puertos (o equipos) distintos en toda la captura, por despacio que vaya...
+    slow_scan_max_answered: float = 0.3  # ...si casi ninguno contesta
     dns_min_names: int = 20  # subdominios distintos bajo un mismo dominio
     dns_min_length: float = 25.0  # longitud media de la parte del subdominio...
     dns_min_entropy: float = 3.8  # ...o entropía (bits por carácter)...
@@ -115,6 +117,8 @@ class Config:
     beacon_min_connections: int = 6
     beacon_min_interval: float = 5.0  # por debajo de esto es una ráfaga normal, no una baliza
     beacon_max_jitter: float = 0.15  # desviación típica / media de los intervalos
+    beacon_loose_jitter: float = 0.32  # con muchas conexiones se acepta más: ±50 % es una opción de fábrica...
+    beacon_loose_connections: int = 20  # ...y entre personas sale el doble
     beacon_max_gaps: float = 0.2  # parte de los intervalos que pueden ser parones (equipo suspendido)
     brute_min_connections: int = 15  # conexiones nuevas a SSH, RDP, SMB... desde un equipo...
     brute_window: float = 60.0  # ...en esta ventana (segundos)
@@ -168,7 +172,14 @@ def detect_scans(packets: list[Packet], cfg: Config) -> list[Finding]:
     }
     # Conexiones en las que el cliente llegó a mandar datos: una conversación de verdad.
     talked = {(p.src, p.sport, p.dst, p.dport) for p in packets if p.proto == "TCP" and p.payload}
+    # A quién se le ve contestar algo. Si la captura es de un solo sentido, «no contestó» no significa nada.
+    replied_to = {p.dst for p in packets if p.proto == "TCP" and p.flags & ACK and p.flags & (SYN | RST)}
     findings = []
+
+    def slow(src: str, targets: set, answered: set) -> bool:
+        """Uno cada medio minuto no llena ninguna ventana, pero probar muchos y no encontrar casi nada lo delata."""
+        few = len(answered) <= len(targets) * cfg.slow_scan_max_answered
+        return len(targets) >= cfg.slow_scan_targets and few and src in replied_to
 
     by_pair: dict[tuple, list] = defaultdict(list)
     by_port: dict[tuple, list] = defaultdict(list)
@@ -178,11 +189,14 @@ def detect_scans(packets: list[Packet], cfg: Config) -> list[Finding]:
 
     for (src, dst), events in by_pair.items():
         count, start, end = _max_distinct_in_window([(ts, p.dport) for ts, p in events], cfg.scan_window)
-        if count < cfg.scan_ports:
-            continue
         probed = {p.dport for _, p in events}
         answered = [p for _, p in events if (p.src, p.sport, p.dst, p.dport) in synacks]
         open_ports = {p.dport for p in answered}
+        name = "Escaneo de puertos"
+        if count < cfg.scan_ports:
+            if not slow(src, probed, open_ports):
+                continue
+            name, count, start, end = "Escaneo lento de puertos", len(probed), events[0][0], events[-1][0]
         if open_ports:
             completed = any((p.src, p.sport, p.dst, p.dport) in acks for p in answered)
             kind = "de conexión completa (como nmap -sT)" if completed else "SYN, medio abierto (como nmap -sS)"
@@ -193,7 +207,7 @@ def detect_scans(packets: list[Packet], cfg: Config) -> list[Finding]:
             Finding(
                 Severity.MEDIUM,
                 "port_scan",
-                f"Escaneo de puertos de {src} a {dst}",
+                f"{name} de {src} a {dst}",
                 start,
                 end,
                 f"{count} puertos distintos en {_duration(start, end)}"
@@ -207,10 +221,13 @@ def detect_scans(packets: list[Packet], cfg: Config) -> list[Finding]:
 
     for (src, port), events in by_port.items():
         count, start, end = _max_distinct_in_window([(ts, p.dst) for ts, p in events], cfg.scan_window)
-        if count < cfg.sweep_hosts:
-            continue
         hosts = {p.dst for _, p in events}
         answered = {p.dst for _, p in events if (p.src, p.sport, p.dst, p.dport) in synacks}
+        name = "Barrido"
+        if count < cfg.sweep_hosts:
+            if not slow(src, hosts, answered):
+                continue
+            name, start, end = "Barrido lento", events[0][0], events[-1][0]
         # Quien barre una red encuentra casi todo cerrado y, si algo contesta, corta. Quien navega
         # habla con todos: abrir una web moderna son decenas de servidores distintos por el 443.
         conversed = {p.dst for _, p in events if (p.src, p.sport, p.dst, p.dport) in synacks & talked}
@@ -220,7 +237,7 @@ def detect_scans(packets: list[Packet], cfg: Config) -> list[Finding]:
             Finding(
                 Severity.MEDIUM,
                 "network_sweep",
-                f"Barrido de la red desde {src} buscando el puerto {port}",
+                f"{name} de la red desde {src} buscando el puerto {port}",
                 start,
                 end,
                 f"{len(hosts)} equipos probados, {len(answered)} lo tienen abierto",
@@ -466,12 +483,20 @@ def detect_beaconing(packets: list[Packet], cfg: Config) -> list[Finding]:
         if mean < cfg.beacon_min_interval:
             continue
         jitter = statistics.pstdev(regular) / mean
-        if jitter > cfg.beacon_max_jitter:
+        loose = jitter > cfg.beacon_max_jitter
+        # Las herramientas de ataque varían el intervalo entre un mínimo y un máximo: con bastantes conexiones se
+        # nota, porque nunca hay dos seguidas. Una persona hace varias juntas y luego nada.
+        if loose and (
+            len(times) < cfg.beacon_loose_connections
+            or jitter > cfg.beacon_loose_jitter
+            or min(regular) < mean * 0.4
+            or gaps
+        ):
             continue
         web = port in (80, 443, 8080, 8443)
         findings.append(
             Finding(
-                Severity.HIGH,
+                Severity.MEDIUM if loose else Severity.HIGH,
                 "beaconing",
                 f"Conexiones periódicas de {src} a {dst}:{port}",
                 times[0],
