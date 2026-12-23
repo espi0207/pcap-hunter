@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcap-hunter"
-version = "1.2.0"
+version = "1.2.1"
 description = "Analiza capturas de red (pcap y pcapng) y detecta escaneos, ARP spoofing, túneles DNS, beaconing y credenciales en claro"
 readme = "README.md"
 license = { text = "MIT" }
