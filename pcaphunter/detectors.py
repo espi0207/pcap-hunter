@@ -20,6 +20,7 @@ from itertools import pairwise
 
 from .creds import CredentialSniffer, mask
 from .decode import ACK, RST, SYN, MalformedPacket, Packet, parse_dns
+from .units import decimal, size_text
 
 
 class Severity(IntEnum):
@@ -413,8 +414,8 @@ def detect_dns_tunnel(packets: list[Packet], cfg: Config) -> list[Finding]:
                 f"Posible túnel DNS de {src} hacia {domain}",
                 pkts[0].ts,
                 pkts[-1].ts,
-                f"{len(subs)} subdominios distintos de {avg_len:.0f} caracteres de media y entropía {ent:.1f}; "
-                f"unos {encoded / 1024:.1f} KB codificados en los nombres; "
+                f"{len(subs)} subdominios distintos de {avg_len:.0f} caracteres de media y entropía {decimal(ent)}; "
+                f"unos {size_text(encoded)} codificados en los nombres; "
                 f"tipos: {', '.join(f'{t} ({n})' for t, n in types.most_common(3))}",
                 src,
                 domain,
@@ -783,7 +784,7 @@ def detect_icmp_tunnel(packets: list[Packet], cfg: Config) -> list[Finding]:
                 pkts[0].ts,
                 pkts[-1].ts,
                 f"{len(pkts)} pings de más de {cfg.icmp_min_payload} bytes, {distinct} con contenido distinto; "
-                f"unos {size / 1024:.1f} KB dentro. Un ping normal lleva siempre el mismo relleno",
+                f"unos {size_text(size)} dentro. Un ping normal lleva siempre el mismo relleno",
                 client,
                 server,
                 "T1095 Non-Application Layer Protocol",

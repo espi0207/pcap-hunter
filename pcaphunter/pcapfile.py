@@ -17,7 +17,7 @@ https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-02.html
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,19 +44,20 @@ class RawPacket:
     orig_len: int
 
 
-def read_capture(path: Path | str) -> Iterator[RawPacket]:
+def read_capture(path: Path | str, on_truncated: Callable[[], None] = lambda: None) -> Iterator[RawPacket]:
+    """Los paquetes de la captura. Si el archivo acaba a mitad de uno, da los anteriores y llama a on_truncated."""
     with open(path, "rb") as fh:
         head = fh.read(4)
         fh.seek(0)
         if head in PCAP_MAGICS:
-            yield from _read_pcap(fh)
+            yield from _read_pcap(fh, on_truncated)
         elif len(head) == 4 and struct.unpack("<I", head)[0] == PCAPNG_SHB:
-            yield from _read_pcapng(fh)
+            yield from _read_pcapng(fh, on_truncated)
         else:
             raise CaptureError("no es un archivo pcap ni pcapng")
 
 
-def _read_pcap(fh) -> Iterator[RawPacket]:
+def _read_pcap(fh, on_truncated: Callable[[], None]) -> Iterator[RawPacket]:
     header = fh.read(24)
     if len(header) < 24:
         raise CaptureError("la cabecera del pcap está incompleta")
@@ -66,12 +67,15 @@ def _read_pcap(fh) -> Iterator[RawPacket]:
     while True:
         rec = fh.read(16)
         if len(rec) < 16:
-            return  # fin del archivo (o un último paquete cortado: tcpdump matado a mitad)
+            if rec:  # un último paquete cortado: tcpdump matado a mitad o copia incompleta
+                on_truncated()
+            return
         sec, frac, incl_len, orig_len = record.unpack(rec)
         if incl_len > MAX_PACKET:
             raise CaptureError(f"un paquete dice medir {incl_len} bytes: el archivo está dañado")
         data = fh.read(incl_len)
         if len(data) < incl_len:
+            on_truncated()
             return
         yield RawPacket(sec + frac * resolution, linktype, data, orig_len)
 
@@ -96,18 +100,21 @@ def _tsresol(options: bytes, endian: str) -> float:
 MIN_BODY = {1: 8, 3: 4, 6: 20}
 
 
-def _read_pcapng(fh) -> Iterator[RawPacket]:
+def _read_pcapng(fh, on_truncated: Callable[[], None]) -> Iterator[RawPacket]:
     endian = "<"
     interfaces: list[tuple[int, float, int]] = []  # (linktype, resolución, snaplen)
     while True:
         head = fh.read(8)
         if len(head) < 8:
+            if head:
+                on_truncated()
             return
         block_type = struct.unpack("<I", head[:4])[0]
         if block_type == PCAPNG_SHB:
             # El orden de los bytes se decide aquí, con el "byte-order magic" del bloque.
             magic = fh.read(4)
             if len(magic) < 4:
+                on_truncated()
                 return
             endian = "<" if struct.unpack("<I", magic)[0] == PCAPNG_BYTE_ORDER else ">"
             total = struct.unpack(endian + "I", head[4:8])[0]
@@ -128,6 +135,7 @@ def _read_pcapng(fh) -> Iterator[RawPacket]:
             raise CaptureError(f"bloque pcapng con longitud imposible ({total})")
         body = fh.read(total - 8)
         if len(body) < total - 8:
+            on_truncated()
             return
         body = body[:-4]  # la longitud repetida del final
         if len(body) < MIN_BODY.get(block_type, 0):
