@@ -175,8 +175,9 @@ comprobar que nunca se cae.
 
 ## Limitaciones
 
-- No reconstruye los flujos TCP: mira cada paquete por separado. Un login que llegue
-  partido en dos segmentos no se ve. Tampoco ve nada dentro de HTTPS, claro.
+- No reconstruye los flujos TCP. Junta un formulario cuyo contenido llega en el paquete
+  siguiente y lo que se teclea por Telnet, pero cualquier otro login partido en varios
+  segmentos se le escapa. Tampoco ve nada dentro de HTTPS, claro.
 - El "dominio base" para los túneles DNS es una aproximación (las dos últimas partes, o
   tres en casos como `.co.uk`). Lo exacto necesitaría la Public Suffix List.
 - Un cambio de MAC legítimo (cambiar el router) sale como aviso de prioridad media.
