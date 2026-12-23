@@ -18,6 +18,12 @@ class Analysis:
     malformed: int = 0
     unsupported: Counter = field(default_factory=Counter)
     findings: list[Finding] = field(default_factory=list)
+    truncated: bool = False  # el archivo acaba a mitad de un paquete: falta el final
+
+    @property
+    def unreadable(self) -> bool:
+        """Había algo en la captura, pero no se ha podido leer ni un paquete: no vale como «todo bien»."""
+        return not self.packets and bool(self.truncated or self.malformed or self.unsupported)
 
     @property
     def duration(self) -> float:
@@ -39,8 +45,8 @@ class Analysis:
 
 
 def analyze_capture(path: Path | str, cfg: Config | None = None) -> Analysis:
-    packets, malformed, unsupported = [], 0, Counter()
-    for raw in read_capture(path):
+    packets, malformed, unsupported, cuts = [], 0, Counter(), []
+    for raw in read_capture(path, lambda: cuts.append(True)):
         try:
             packets.append(decode(raw.ts, raw.linktype, raw.data, raw.orig_len))
         except MalformedPacket as exc:
@@ -51,6 +57,6 @@ def analyze_capture(path: Path | str, cfg: Config | None = None) -> Analysis:
         except (struct.error, IndexError, ValueError):
             malformed += 1
     packets.sort(key=lambda p: p.ts)
-    analysis = Analysis(packets, malformed, unsupported)
+    analysis = Analysis(packets, malformed, unsupported, truncated=bool(cuts))
     analysis.findings = run_detectors(packets, cfg)
     return analysis

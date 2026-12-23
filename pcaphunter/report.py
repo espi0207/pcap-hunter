@@ -8,39 +8,41 @@ from datetime import datetime
 from .analysis import Analysis
 from .ansi import clean, paint
 from .detectors import Severity
+from .units import duration_text, size_text
 
 COLOR = {Severity.CRITICAL: "bright_red", Severity.HIGH: "red", Severity.MEDIUM: "yellow", Severity.LOW: "blue"}
 INDENT = " " * 10
+CUT = "La captura está cortada: falta el final. Solo se ha mirado lo que hay antes del corte."
 
 
 def _time(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%H:%M:%S")
 
 
-def _size(n: int) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
-        n /= 1024
-    return ""
-
-
 def to_text(analysis: Analysis, source: str) -> str:
     out = [paint(f"pcap-hunter: {source}", "bold", "cyan")]
     if analysis.packets:
         start = datetime.fromtimestamp(analysis.packets[0].ts)
-        minutes = analysis.duration / 60
-        out.append(paint(f"{start:%Y-%m-%d %H:%M:%S} (hora local), {minutes:.1f} minutos de tráfico", "gray"))
+        out.append(
+            paint(f"{start:%Y-%m-%d %H:%M:%S} (hora local), {duration_text(analysis.duration)} de tráfico", "gray")
+        )
     total_bytes = sum(p.length for p in analysis.packets)
     protocols = ", ".join(f"{name} {n}" for name, n in analysis.protocols().most_common(6))
-    out.append(f"{paint(str(len(analysis.packets)), 'bold')} paquetes ({_size(total_bytes)}): {protocols}")
+    out.append(
+        f"{paint(str(len(analysis.packets)), 'bold')} paquetes ({size_text(total_bytes)})"
+        + (f": {protocols}" if protocols else "")
+    )
+    if analysis.truncated:
+        out.append(paint(CUT, "yellow"))
     if analysis.malformed:
         out.append(paint(f"{analysis.malformed} paquete(s) mal formados se han saltado", "yellow"))
     for linktype, n in analysis.unsupported.items():
         out.append(paint(f"{n} paquete(s) con un tipo de enlace que no sé leer ({linktype})", "yellow"))
     out.append("")
 
-    if not analysis.findings:
+    if not analysis.packets:
+        out.append(paint("No hay ningún paquete que analizar.", "yellow"))
+    elif not analysis.findings:
         out.append(paint("Sin hallazgos.", "green"))
     for f in analysis.findings:
         tag = paint(f"[{f.severity.label}]".ljust(len(INDENT)), "bold", COLOR[f.severity])
@@ -52,7 +54,7 @@ def to_text(analysis: Analysis, source: str) -> str:
             out.append(INDENT + paint(f"Wireshark: {clean(f.wireshark)}", "gray"))
         out.append("")
 
-    talkers = ", ".join(f"{ip} ({_size(n)})" for ip, n in analysis.top_talkers())
+    talkers = ", ".join(f"{ip} ({size_text(n)})" for ip, n in analysis.top_talkers())
     if talkers:
         out.append(f"{paint('Quién más envía:', 'bold')}      {talkers}")
     domains = ", ".join(f"{clean(d)} ({n})" for d, n in analysis.top_domains())
@@ -67,6 +69,7 @@ def to_json(analysis: Analysis, source: str) -> str:
             "source": source,
             "packets": len(analysis.packets),
             "malformed": analysis.malformed,
+            "truncated": analysis.truncated,
             "duration": analysis.duration,
             "protocols": dict(analysis.protocols()),
             "top_talkers": analysis.top_talkers(),

@@ -23,8 +23,9 @@ from . import __version__
 from .analysis import Analysis, analyze_capture
 from .detectors import Finding, Severity
 from .pcapfile import CaptureError
-from .report import to_json, to_text
+from .report import CUT, to_json, to_text
 from .sample import write_sample
+from .units import duration_text, size_text
 
 ICON = Path(__file__).with_name("icon.png")
 CAPTURES = [("Capturas de red", "*.pcap *.pcapng *.cap"), ("Todos los archivos", "*")]
@@ -39,14 +40,6 @@ ROW_COLORS = {
 
 def _time(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%H:%M:%S")
-
-
-def _size(n: float) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
-        n /= 1024
-    return ""
 
 
 class App:
@@ -179,11 +172,13 @@ class App:
         packets = analysis.packets
         if packets:
             start = datetime.fromtimestamp(packets[0].ts)
-            total = _size(sum(p.length for p in packets))
-            minutes = f"{analysis.duration / 60:.1f}".replace(".", ",")
-            text = f"{len(packets)} paquetes ({total}) en {minutes} minutos, desde el {start:%d/%m/%Y a las %H:%M}"
+            total = size_text(sum(p.length for p in packets))
+            length = duration_text(analysis.duration)
+            text = f"{len(packets)} paquetes ({total}) en {length}, desde el {start:%d/%m/%Y a las %H:%M}"
         else:
             text = "La captura no tiene paquetes que se puedan leer"
+        if analysis.truncated:
+            text += f". {CUT.rstrip('.')}"
         if analysis.malformed:
             text += f". {analysis.malformed} mal formados, saltados"
         self.info.config(text=text + ".")
@@ -208,11 +203,13 @@ class App:
             self.tree.selection_set(first)
             self.tree.focus(first)
         else:
-            self.status.config(text="Sin hallazgos: no se ha visto nada raro.")
+            self.status.config(
+                text="Sin hallazgos: no se ha visto nada raro." if packets else "No hay ningún paquete que analizar."
+            )
             self.show_detail()
 
         for tree, rows in (
-            (self.talkers, [(ip, _size(n)) for ip, n in analysis.top_talkers(10)]),
+            (self.talkers, [(ip, size_text(n)) for ip, n in analysis.top_talkers(10)]),
             (self.domains, analysis.top_domains(10)),
             (self.protocols, analysis.protocols().most_common()),
         ):

@@ -63,8 +63,8 @@ pcaphunter samples/oficina.pcap
 
 ```text
 pcap-hunter: samples/oficina.pcap
-2026-09-25 10:00:01 (hora local), 39.8 minutos de tráfico
-1840 paquetes (332.4 KB): TCP 1383, UDP 405, ARP 52
+2026-09-25 10:00:01 (hora local), 39,8 minutos de tráfico
+1840 paquetes (332,4 KB): TCP 1383, UDP 405, ARP 52
 
 [ALTA]    Conexiones periódicas de 192.168.1.23 a 203.0.113.50:443
           10:00:45 -> 10:38:44  (T1071.001 Web Protocols)
@@ -80,7 +80,7 @@ pcap-hunter: samples/oficina.pcap
 
 [ALTA]    Posible túnel DNS de 192.168.1.23 hacia cdn-telemetria.example
           10:25:00 -> 10:25:38  (T1071.004 Application Layer Protocol: DNS)
-          80 subdominios distintos de 51 caracteres de media y entropía 5.0; unos 4.0 KB codificados en los nombres; tipos: TXT (80)
+          80 subdominios distintos de 51 caracteres de media y entropía 5; unos 4 KB codificados en los nombres; tipos: TXT (80)
 
 [MEDIA]   Escaneo de puertos de 192.168.1.66 a 192.168.1.10
           10:05:00  (T1046 Network Service Discovery)
@@ -103,7 +103,10 @@ se pega en la barra de filtros con la misma captura abierta y quedan a la vista 
 los paquetes que lo han hecho saltar, para comprobarlo con tus propios ojos.
 
 Con `--format json` la salida sale en JSON (el filtro va en el campo `wireshark`). El programa acaba con código 1 si encuentra
-algo de prioridad alta.
+algo de prioridad alta, y con 2 si alguna captura no se ha podido leer.
+
+Si la captura está cortada (tcpdump parado de golpe, una copia a medias), analiza lo que hay y lo avisa:
+un «Sin hallazgos» de media captura no vale como si se hubiera mirado entera.
 
 ### Con una captura tuya
 
