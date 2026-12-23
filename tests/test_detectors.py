@@ -44,9 +44,9 @@ def test_port_scan_reports_open_ports_and_scan_type():
     assert "nmap -sT" in finding.details
 
 
-def test_slow_scan_below_the_window_is_not_reported():
-    # 30 puertos, uno cada 5 minutos: nunca hay 15 dentro del mismo minuto.
-    assert rules(syn_scan(range(1, 31), spacing=300)) == []
+def test_a_few_ports_spread_over_time_are_not_a_scan():
+    # 20 puertos, uno cada 5 minutos: nunca hay 15 en el mismo minuto, y son pocos para un escaneo lento.
+    assert rules(syn_scan(range(1, 21), spacing=300)) == []
 
 
 def test_network_sweep_and_ping_sweep():
