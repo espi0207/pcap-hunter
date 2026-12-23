@@ -1,3 +1,4 @@
+import gc
 import os
 import sys
 
@@ -6,6 +7,14 @@ import pytest
 tk = pytest.importorskip("tkinter")
 
 from pcaphunter import gui  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def limpiar_la_ventana():
+    # Una ventana cerrada hay que soltarla en este hilo. Si la limpia Python desde el hilo que analiza
+    # en la prueba siguiente, Tk aborta el programa entero (y solo a veces, según cuándo le toque).
+    yield
+    gc.collect()
 
 
 @pytest.mark.skipif(
