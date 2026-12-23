@@ -99,7 +99,7 @@ def _http(payload: bytes) -> list[Credential]:
         elif "json" in content_type:  # las webs de ahora mandan el login como JSON
             try:
                 data = json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):  # miles de "[" seguidos: lo escribe quien manda el paquete
                 data = None
             if isinstance(data, dict):
                 found += _login(data, "formulario HTTP (JSON)")

@@ -1,5 +1,7 @@
 """El aviso de contraseña sin cifrar dice a qué web iba (la cabecera Host), no solo a qué IP."""
 
+import pytest
+
 from pcaphunter.creds import CredentialSniffer
 from pcaphunter.decode import Packet
 from pcaphunter.detectors import Config, detect_cleartext_credentials
@@ -60,3 +62,13 @@ def test_basic_tambien_lleva_la_web():
         tcp("GET / HTTP/1.1\r\nHost: router.example\r\nAuthorization: Basic YW5hOng=\r\n\r\n")
     )
     assert c.host == "router.example"
+
+
+@pytest.mark.parametrize("depth, size", [(1_390, 1_400), (100_000, 1_400), (60_000, 60_000)])
+def test_un_json_con_miles_de_corchetes_no_tumba_el_analisis(depth, size):
+    """Lo escribe el atacante: sin controlarlo, dejaba sin analizar toda la captura. El tercero es un paquete
+    grande, de los que junta la tarjeta de red; con Python antiguo basta el primero."""
+    head = f"POST / HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {depth}\r\n\r\n"
+    body = [tcp("[" * min(size, depth - i), ts=1 + i / 1e6) for i in range(0, depth, size)]
+    ftp = tcp("USER ana\r\nPASS Secreta\r\n", dport=21, ts=9.0)
+    assert [f.title.split(":")[0] for f in avisos(tcp(head), *body, ftp)] == ["Contraseña en claro por FTP"]
