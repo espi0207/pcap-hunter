@@ -493,18 +493,19 @@ def detect_cleartext_credentials(packets: list[Packet], cfg: Config) -> list[Fin
     seen: dict[tuple, Finding] = {}
     for p in packets:
         for cred in sniffer.feed(p):
-            key = (cred.protocol, p.src, p.dst, cred.user, cred.secret)
+            key = (cred.protocol, p.src, p.dst, cred.user, cred.secret, cred.host)
             if key in seen:
                 seen[key].last_seen = p.ts
                 continue
             who = f"usuario '{cred.user}', " if cred.user else ""
+            where = f", para la web {cred.host}" if cred.host and cred.host != p.dst else ""
             seen[key] = Finding(
                 Severity.HIGH,
                 "cleartext_credentials",
                 f"{cred.kind.capitalize()} en claro por {cred.protocol}: {p.src} -> {p.dst}:{p.dport}",
                 p.ts,
                 p.ts,
-                f"{who}{cred.kind} {mask(cred.secret)}. Cualquiera en la misma red puede leerla",
+                f"{who}{cred.kind} {mask(cred.secret)}{where}. Cualquiera en la misma red puede leerla",
                 p.src,
                 p.dst,
                 "T1040 Network Sniffing",

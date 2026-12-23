@@ -15,7 +15,7 @@ import base64
 import binascii
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import parse_qs
 
 from .decode import Packet
@@ -37,6 +37,7 @@ class Credential:
     user: str | None
     secret: str
     kind: str = "contraseña"  # o "token"
+    host: str | None = None  # a qué web iba (la cabecera Host), si era HTTP
 
 
 def _b64(text: str) -> str | None:
@@ -65,6 +66,12 @@ def _login(form: dict, protocol: str) -> list[Credential]:
     if not password:
         return []
     return [Credential(protocol, _field(form, USER_FIELDS, ("log",)), password)]
+
+
+def _host(header: str) -> str | None:
+    """El nombre de la web, sin el puerto y en minúsculas. Lo escribe quien hace la petición: se recorta."""
+    name = re.sub(r":\d+$", "", header.strip()).lower().rstrip(".")
+    return name[:120] or None
 
 
 def _http(payload: bytes) -> list[Credential]:
@@ -101,7 +108,8 @@ def _http(payload: bytes) -> list[Credential]:
     if "?" in target:
         query = parse_qs(target.partition("?")[2].partition("#")[0])
         found += _login({k: v[0] for k, v in query.items()}, "dirección HTTP")
-    return found
+    host = _host(headers.get("host", ""))
+    return [replace(c, host=host) for c in found]
 
 
 class CredentialSniffer:
